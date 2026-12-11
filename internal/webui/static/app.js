@@ -73,7 +73,7 @@ function format(x, digits = 9) {
 function scientific(x, digits = 6) {
   if (x === null || x === undefined) return "—";
   if (typeof x !== "number") return String(x);
-  if (x === 0) return "0";
+  if (x === 0) return "0 × 10⁰";
   const [mantissa, exponent] = x.toExponential(digits - 1).split("e");
   const power = String(Number(exponent))
     .split("")
@@ -160,11 +160,12 @@ function table(id, headers, rows) {
   }
   head.append(tr);
   const body = document.createElement("tbody");
+  const showGauss = id === "results" && state.tab === "integration" && state.integration.input.method === "gauss";
   for (const row of rows) {
     const tr = document.createElement("tr");
     for (const value of row) {
       const td = document.createElement("td");
-      td.textContent = format(value, 12);
+      td.textContent = format(value, showGauss && tr.cells.length === 3 ? 17 : 12);
       tr.append(td);
     }
     body.append(tr);
@@ -223,7 +224,7 @@ function chart(containerId, legendId, xs, series, options = {}) {
       ymax = ys.length ? Math.max(...ys) : 1;
     if (options.zero) ymin = Math.min(0, ymin);
     const range = ymax - ymin || Math.max(Math.abs(ymax) * 0.1, 1e-12);
-    ymin -= range * 0.08;
+    if (!options.scientific) ymin -= range * 0.08;
     ymax += range * 0.08;
     const px = (x) => pad.l + ((x - xmin) / (xmax - xmin)) * pw,
       py = (y) => pad.t + ((ymax - y) / (ymax - ymin)) * ph;
@@ -239,11 +240,13 @@ function chart(containerId, legendId, xs, series, options = {}) {
       node(
         "text",
         { x: pad.l - 10, y: py(y) + 4, "text-anchor": "end" },
-        format(y, 5),
+        (options.scientific ? scientific : format)(y, 5),
       );
     }
-    for (let i = 0; i <= 5; i++) {
-      const x = xmin + ((xmax - xmin) * i) / 5;
+    const ticks = options.integerTicks ? Math.min(5, xmax - xmin) : 5;
+    for (let i = 0; i <= ticks; i++) {
+      const tick = xmin + ((xmax - xmin) * i) / ticks;
+      const x = options.integerTicks ? Math.round(tick) : tick;
       node(
         "text",
         { x: px(x), y: H - 13, "text-anchor": "middle" },
@@ -404,7 +407,10 @@ function selectTab(tab) {
   $("interpolation-form").hidden = integration;
   $("integration-form").hidden = !integration;
   $("derivative-view").hidden = tab !== "differentiation";
-  render();
+  if (!integration && state.interpolation?.mode !== tab) {
+    render();
+    run("interpolation");
+  } else render();
   if (integration && !state.integration) {
     state.integrationRequested = true;
     run("integration");
@@ -420,7 +426,13 @@ function render() {
   }
   $("gauss-details").hidden = true;
   const data = state.interpolation;
-  if (!data) {
+  if (!data || data.mode !== state.tab) {
+    $("summary").replaceChildren();
+    $("chart").replaceChildren();
+    $("results").replaceChildren();
+    $("chart-legend").replaceChildren();
+    $("explanation").replaceChildren();
+    $("error-card").hidden = true;
     status("Нажмите «Рассчитать», чтобы получить результаты.");
     return;
   }
@@ -562,18 +574,20 @@ function render() {
         `${r.start}…${r.end}`,
       ]),
     );
-  $("explanation").innerHTML = derivative
-    ? '<p>Для каждой точки новой сетки выбираются m + 1 соседних исходных узлов, образующих непрерывное окно с серединой, ближайшей к этой точке; при равенстве расстояний берётся окно с большим номером. Строится полином Ньютона на разделённых разностях, затем вычисляются его первая и вторая производные. Дифференцируется сам полином, без разностного вычитания близких значений функции.</p><div class="math">f(x) = √x + 1<br>f′(x) = 1 / (2√x)<br>f″(x) = −1 / (4x√x)<br>Δ₁ = |P′ − f′|; Δ₂ = |P″ − f″|</div><p>Степень 1 даёт нулевую вторую производную полинома. Для второй производной используйте степень не ниже 2. Значения производных в исходных узлах не обязаны совпадать с точными.</p>'
-    : '<p>Используется «скользящий» полином Ньютона: для каждой точки новой сетки выбираются m + 1 соседних исходных узлов, середина окна которых ближе всего к этой точке; при равенстве расстояний берётся окно с большим номером. На равномерных сетках это даёт симметричные, регулярно сменяющиеся окна. При степени 10 для варианта 9 получается один полином по всем 11 узлам.</p><div class="math">Pₘ(x) = c₀ + c₁(x−x₀) + … + cₘ∏ₖ₌₀ᵐ⁻¹(x−xₖ)<br>cₖ = f[x₀, …, xₖ]<br>Δ(xⱼ) = |Pₘ(xⱼ) − f(xⱼ)|</div><p>Исходная сетка: xᵢ = 1 + 0,1i, i = 0…10. Новая сетка: xⱼ = 1 + 0,05j, j = 0…20. Максимальная ошибка рассчитана только на новой сетке, а не на всём непрерывном отрезке. На равномерной сетке разделённые разности эквивалентны форме Ньютона с конечными разностями.</p>';
-  if (!data.reference)
-    $("explanation").insertAdjacentHTML(
-      "beforeend",
-      "<p>Для своей таблицы без известной аналитической функции точная погрешность не определяется; соответствующие поля обозначены «—».</p>",
-    );
-  if (data.expression !== "sqrt(x)+1") {
-    $("explanation").innerHTML =
-      '<p>По m + 1 соседним узлам с серединой окна, ближайшей к точке, строится полином Ньютона. Значения его первой и второй производных вычисляются аналитическим дифференцированием полинома.</p><div class="math">Pₘ(x) = c₀ + c₁(x−x₀) + … + cₘ∏ₖ₌₀ᵐ⁻¹(x−xₖ)<br>Δ = |Pₘ − f|; Δ₁ = |P′ₘ − f′|; Δ₂ = |P″ₘ − f″|</div><p>Производные введённой функции для сравнения вычисляются автоматическим дифференцированием выражения по правилам цепочки, произведения и частного. Это вычисления в арифметике float64. В точках недифференцируемости аналитическое сравнение недоступно.</p><p>Максимальные ошибки относятся к новой сетке. Если сравнение отключено, точные значения и погрешности обозначены «—». Сетки показаны в таблицах; после смены формулы исходные y пересчитываются, если включён соответствующий флажок.</p>';
-  }
+  const details = derivative
+    ? "<p>Вычисляются первая и вторая производные полинома Ньютона. Для линейного полинома вторая производная равна нулю.</p>" +
+      (data.expression === "sqrt(x)+1"
+        ? '<div class="math">f′(x) = 1 / (2√x)<br>f″(x) = −1 / (4x√x)</div>'
+        : "<p>При сравнении производные заданной функции находятся автоматическим дифференцированием.</p>") +
+      '<div class="math">Δ₁ = |P′ − f′|<br>Δ₂ = |P″ − f″|</div>'
+    : '<div class="math">Pₘ(x) = c₀ + c₁(x−x₀) + … + cₘ∏ₖ₌₀ᵐ⁻¹(x−xₖ)<br>cₖ = f[x₀, …, xₖ]<br>Δ = |Pₘ − f|</div>' +
+      "<p>В исходном узле полином воспроизводит табличное значение. Если оно точно совпало с f(x), разность равна нулю. Программа сохраняет и малые ненулевые погрешности.</p>";
+  $("explanation").innerHTML =
+    "<p>Начальный узел — последний узел с xᵢ ≤ x. Если справа меньше m следующих узлов, берутся последние m + 1 узлов таблицы. Индексы в столбце «Узлы» начинаются с нуля.</p>" +
+    details +
+    (data.reference
+      ? "<p>Максимальные погрешности вычислены на новой сетке по значениям до округления.</p>"
+      : "<p>Сравнение отключено. Прочерк означает, что точное значение и погрешность неизвестны.</p>");
   $("export").disabled = false;
   status(
     `Расчёт выполнен: ${data.nodes.length} исходных узлов, ${data.rows.length} новых, степень ${data.degree}.`,
@@ -615,13 +629,13 @@ function renderIntegration() {
             ? data.estimate
             : data.estimate / Math.abs(data.value),
       ),
-      `Требуется ≤ ${format(data.input.tolerance)}`,
+      `Требуется ≤ ${scientific(data.input.tolerance)}`,
     ],
     [
-      gauss ? "Конечное число панелей" : "Конечное число интервалов",
+      "Конечное число интервалов",
       String(data.n),
       gauss
-        ? `${data.input.order} узлов на панель`
+        ? `${data.input.order} узлов на интервал`
         : `h = ${format((data.input.b - data.input.a) / data.n)}`,
     ],
   ]);
@@ -642,7 +656,7 @@ function renderIntegration() {
   $("error-card").hidden = false;
   $("error-title").textContent = "Сходимость интеграла";
   $("error-subtitle").textContent =
-    "При последовательном удвоении числа " + (gauss ? "панелей" : "интервалов");
+    gauss ? "Число интервалов увеличивается на 1" : "При последовательном удвоении числа интервалов";
   const convergence = [
     { name: "Iₙ", values: data.iterations.map((r) => r.value) },
   ];
@@ -655,9 +669,9 @@ function renderIntegration() {
   chart(
     "error-chart",
     "error-legend",
-    data.iterations.map((_, i) => i),
+    data.iterations.map((r) => r.n),
     convergence,
-    { points: true, xLabel: "итерация" },
+    { points: true, xLabel: "n", integerTicks: true },
   );
   $("table-title").textContent = "Журнал уточнения шага";
   $("table-subtitle").textContent = data.hasReference
@@ -667,10 +681,10 @@ function renderIntegration() {
     "results",
     [
       "k",
-      gauss ? "Панели" : "n",
+      "n",
       "h",
       "Iₙ",
-      gauss ? "|I₂ₙ − Iₙ|" : "Оценка Рунге",
+      gauss ? "|Iₙ − Iₙ₋₁|" : "Оценка Рунге",
       "Оценка критерия",
       "Факт. отн. ошибка",
     ],
@@ -695,7 +709,7 @@ function renderIntegration() {
     gauss: "I ≈ Σпанелей (h/2) · Σⱼ₌₁ᵐ wⱼ f(xсередина + h·tⱼ/2)",
   }[data.input.method];
   $("explanation").innerHTML =
-    `<p>Формула ${names[data.input.method]}. ${gauss ? "Узлы — корни полинома Лежандра; веса вычисляются по его производной. Первый расчёт выполняется на начальном числе панелей n₀ (для варианта 9 — 8), затем число панелей удваивается при сохранении порядка." : "После начального расчёта число интервалов удваивается: n → 2n, шаг уменьшается вдвое."}</p><div class="math">${formula}<br>${gauss ? "R = |I₂ₙ − Iₙ|" : "R = |I₂ₙ − Iₙ| / (2ᵖ − 1), p = " + (data.input.method === "simpson" ? "4" : "2")}<br>Критерий: R / |I₂ₙ| ≤ ε</div><p>${gauss ? "Для Гаусса используется разность последовательных приближений без деления на 2²ᵐ − 1, чтобы не занижать оценку до наступления асимптотического режима." : "Оценка Рунге относится к уточнённому значению I₂ₙ; поправка Ричардсона к результату не добавляется."} Это оценка погрешности, а не строгая граница. Дополнительно проверяется относительное отклонение от независимого эталона.</p><div class="math">Iэт = F(b) − F(a)<br>F(x) = Σₖ₌₀∞ C(2k,k) · x⁴ᵏ⁺¹ / [4ᵏ(4k+1)]</div><p>Эталон вычисляется сходящимся степенным рядом для |x| &lt; 1. Приложение допускает границы от −0,99 до 0,99. Максимум — 1 048 576 интервалов. Задание 6.5: выполните расчёт одной формулой Ньютона — Котеса, затем переключитесь на Гаусса с порядком 8.</p>`;
+    `<p>Формула ${names[data.input.method]}. ${gauss ? "Узлы — корни полинома Лежандра; веса вычисляются по его производной. Первый расчёт выполняется на начальном числе панелей n₀ (для варианта 9 — 8), затем число интервалов увеличивается на 1 при сохранении порядка." : "После начального расчёта число интервалов удваивается: n → 2n, шаг уменьшается вдвое."}</p><div class="math">${formula}<br>${gauss ? "R = |Iₙ₊₁ − Iₙ|" : "R = |I₂ₙ − Iₙ| / (2ᵖ − 1), p = " + (data.input.method === "simpson" ? "4" : "2")}<br>Критерий: R / |Iуточн| ≤ ε</div><p>${gauss ? "Для Гаусса используется разность последовательных приближений без деления на 2²ᵐ − 1, чтобы не занижать оценку до наступления асимптотического режима." : "Оценка Рунге относится к уточнённому значению I₂ₙ; поправка Ричардсона к результату не добавляется."} Это оценка погрешности, а не строгая граница. Дополнительно проверяется относительное отклонение от независимого эталона.</p><div class="math">Iэт = F(b) − F(a)<br>F(x) = Σₖ₌₀∞ C(2k,k) · x⁴ᵏ⁺¹ / [4ᵏ(4k+1)]</div><p>Эталон вычисляется сходящимся степенным рядом для |x| &lt; 1. Приложение допускает границы от −0,99 до 0,99. Максимум — 1 048 576 интервалов. Задание 6.5: выполните расчёт одной формулой Ньютона — Котеса, затем переключитесь на Гаусса с порядком 8.</p>`;
   if (gauss) {
     $("gauss-details").hidden = false;
     table(
@@ -706,7 +720,7 @@ function renderIntegration() {
   }
   if (!data.hasReference) {
     $("explanation").innerHTML =
-      `<p>Формула ${names[data.input.method]}. Число интервалов последовательно удваивается; для Гаусса удваивается число панелей при сохранении порядка.</p><div class="math">${formula}<br>${gauss ? "R = |I₂ₙ − Iₙ|" : "R = |I₂ₙ − Iₙ| / (2ᵖ − 1), p = " + (data.input.method === "simpson" ? "4" : "2")}<br>R / |I₂ₙ| ≤ ε; при |I₂ₙ| &lt; 10⁻¹² используется R ≤ ε.</div><p>Для введённой функции точный интеграл неизвестен. Показана оценка по последовательным приближениям, а не фактическая ошибка. Метод предназначен для непрерывных конечных функций на всём отрезке; разрывы и быстро осциллирующие функции могут сделать оценку ненадёжной. Максимум — 65 536 интервалов.</p>`;
+      `<p>Формула ${names[data.input.method]}. Для формул Ньютона — Котеса число интервалов удваивается; для Гаусса число интервалов увеличивается на 1 при сохранении порядка.</p><div class="math">${formula}<br>${gauss ? "R = |Iₙ₊₁ − Iₙ|" : "R = |I₂ₙ − Iₙ| / (2ᵖ − 1), p = " + (data.input.method === "simpson" ? "4" : "2")}<br>R / |Iуточн| ≤ ε; при |Iуточн| &lt; 10⁻¹² используется R ≤ ε.</div><p>Для введённой функции точный интеграл неизвестен. Показана оценка по последовательным приближениям, а не фактическая ошибка. Метод предназначен для непрерывных конечных функций на всём отрезке; разрывы и быстро осциллирующие функции могут сделать оценку ненадёжной. Максимум — 65 536 интервалов.</p>`;
   }
   $("export").disabled = false;
   status(data.message, data.converged ? "" : "error");
@@ -747,14 +761,21 @@ function interpolationInput() {
       throw new Error(
         "Шаг должен делить отрезок на целое число интервалов (не более 2000).",
       );
+    // Form the decimal grid before converting each coordinate to binary64.
+    // For example -0.3 + 3 * 0.1 must land on the source node at zero.
+    const decimals = (x) => decimal(x).split(".")[1]?.length || 0;
+    const places = Math.max(decimals(a), decimals(h));
+    const units = (x) => BigInt(decimal(x).replace(".", "") + "0".repeat(places - decimals(x)));
+    const start = units(a), step = units(h);
     grid = Array.from({ length: count + 1 }, (_, i) =>
-      i === count ? b : a + i * h,
+      i === count ? b : Number(String(start + BigInt(i) * step) + "e-" + places),
     );
   }
   return {
     nodes,
     grid,
     degree,
+    mode: state.tab === "differentiation" ? "differentiation" : "interpolation",
     reference: $("reference").checked,
     expression: $("function-expression").value.trim(),
     useFunction: $("use-function").checked,
@@ -763,6 +784,7 @@ function interpolationInput() {
 async function run(kind) {
   if (state.busy) return;
   if (kind === "integration") state.integrationRequested = false;
+  const requestedTab = state.tab;
   state.busy = true;
   document.querySelectorAll("form button").forEach((b) => (b.disabled = true));
   status("Выполняется расчёт…", "pending");
@@ -772,7 +794,7 @@ async function run(kind) {
         a: number("int-a"),
         b: number("int-b"),
         n: number("intervals"),
-        order: number("order"),
+        order: $("method").value === "gauss" ? number("order") : 8,
         tolerance: number("tolerance"),
         method: $("method").value,
         expression: $("integrand-expression").value.trim(),
@@ -796,6 +818,7 @@ async function run(kind) {
     document
       .querySelectorAll("form button")
       .forEach((b) => (b.disabled = false));
+    if (requestedTab !== state.tab && state.tab !== "integration" && state.interpolation?.mode !== state.tab) run("interpolation");
     if (state.integrationRequested) {
       state.integrationRequested = false;
       if (!state.integration) run("integration");
@@ -821,7 +844,7 @@ function resetInterpolation() {
 function methodChanged() {
   const gauss = $("method").value === "gauss";
   $("order-field").hidden = !gauss;
-  $("n-field").hidden = gauss;
+  $("order").disabled = !gauss;
   markDirty();
 }
 function markDirty() {

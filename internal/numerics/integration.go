@@ -153,7 +153,7 @@ func Integrate(in IntegrationInput) (IntegrationResult, error) {
 		if evaluationError != nil {
 			return math.NaN()
 		}
-		v := formula.eval(x).v
+		v := formula.scalar(x)
 		if !finite(v) {
 			evaluationError = fmt.Errorf("функция не определена или переполняется при x = %g; проверьте формулу и границы", x)
 		}
@@ -208,8 +208,15 @@ func Integrate(in IntegrationInput) (IntegrationResult, error) {
 	if !out.HasReference {
 		maxIntervals = 1 << 16
 	}
-	for n <= maxIntervals/2 {
-		n *= 2
+	for n < maxIntervals {
+		next := n + 1
+		if in.Method != "gauss" {
+			next = 2 * n
+		}
+		if next > maxIntervals {
+			break
+		}
+		n = next
 		value := quadrature(f, in.A, in.B, n, in.Method, rule)
 		if evaluationError != nil {
 			return out, evaluationError
@@ -217,11 +224,10 @@ func Integrate(in IntegrationInput) (IntegrationResult, error) {
 		if !finite(value) {
 			return out, fmt.Errorf("переполнение при интегрировании")
 		}
-		estimate := math.Abs(value-previous) / float64((int64(1)<<p)-1)
-		// For Gauss use the undivided difference: the asymptotic 2^(2m)-1
-		// divisor is overly optimistic before reaching the asymptotic regime.
-		if in.Method == "gauss" {
-			estimate = math.Abs(value - previous)
+		// The Runge divisor applies only when the grid is doubled.
+		estimate := math.Abs(value - previous)
+		if in.Method != "gauss" {
+			estimate /= float64((int64(1) << p) - 1)
 		}
 		out.AbsoluteCriterion = math.Abs(value) < 1e-12
 		scale := math.Abs(value)

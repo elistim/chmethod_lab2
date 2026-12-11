@@ -1,0 +1,23 @@
+<svg width="1125" height="580" viewBox="0 0 1125 580" xmlns="http://www.w3.org/2000/svg"><rect width="1125" height="580" fill="white"/><g font-family="Arial" font-size="25" fill="#172e42">
+<text x="562" y="43" font-size="31" text-anchor="middle">Отклонение квадратуры Гаусса от эталона при m = 8</text>
+<text x="150" y="97" font-size="25" text-anchor="start">|Iₙ − Iэт|</text>
+<path d="M 153 480 H 1074" stroke="#c5d3df" stroke-width="1.6"/>
+<text x="136" y="488" font-size="23" text-anchor="end">0·10⁰</text>
+<path d="M 153 410 H 1074" stroke="#c5d3df" stroke-width="1.6"/>
+<text x="136" y="418" font-size="23" text-anchor="end">2·10⁻¹⁶</text>
+<path d="M 153 340 H 1074" stroke="#c5d3df" stroke-width="1.6"/>
+<text x="136" y="348" font-size="23" text-anchor="end">4·10⁻¹⁶</text>
+<path d="M 153 270 H 1074" stroke="#c5d3df" stroke-width="1.6"/>
+<text x="136" y="278" font-size="23" text-anchor="end">6·10⁻¹⁶</text>
+<path d="M 153 200 H 1074" stroke="#c5d3df" stroke-width="1.6"/>
+<text x="136" y="208" font-size="23" text-anchor="end">8·10⁻¹⁶</text>
+<path d="M 153 130 H 1074" stroke="#c5d3df" stroke-width="1.6"/>
+<text x="136" y="138" font-size="23" text-anchor="end">1·10⁻¹⁵</text>
+<rect x="292" y="169.13755310495617" width="202" height="310.86244689504383" fill="#2479af"/>
+<text x="393" y="153.13755310495617" font-size="26" text-anchor="middle">8,88178·10⁻¹⁶</text>
+<text x="393" y="517" font-size="26" text-anchor="middle">8</text>
+<rect x="726" y="402.28438827623904" width="202" height="77.71561172376096" fill="#2479af"/>
+<text x="827" y="386.28438827623904" font-size="26" text-anchor="middle">2,22045·10⁻¹⁶</text>
+<text x="827" y="517" font-size="26" text-anchor="middle">9</text>
+<text x="615" y="564" font-size="25" text-anchor="middle">Число интервалов n</text>
+</g></svg>

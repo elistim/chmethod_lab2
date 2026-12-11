@@ -224,3 +224,49 @@ func (e *expression) evaluate(x float64) jet {
 	}
 	return jet{math.NaN(), math.NaN(), math.NaN()}
 }
+
+// scalar evaluates the expression without calculating derivatives.
+func (e *expression) scalar(x float64) float64 {
+	if e.op == "" {
+		return e.value
+	}
+	if e.op == "x" {
+		return x
+	}
+	a := e.left.scalar(x)
+	var b float64
+	if e.right != nil {
+		b = e.right.scalar(x)
+	}
+	switch e.op {
+	case "+":
+		return a + b
+	case "-":
+		return a - b
+	case "unary+":
+		return a
+	case "unary-":
+		return -a
+	case "*":
+		return a * b
+	case "/":
+		return a / b
+	case "^":
+		return math.Pow(a, b)
+	case "sqrt":
+		return math.Sqrt(a)
+	case "sin":
+		return math.Sin(a)
+	case "cos":
+		return math.Cos(a)
+	case "tan":
+		return math.Tan(a)
+	case "exp":
+		return math.Exp(a)
+	case "ln", "log":
+		return math.Log(a)
+	case "abs":
+		return math.Abs(a)
+	}
+	return math.NaN()
+}

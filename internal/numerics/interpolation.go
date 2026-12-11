@@ -11,6 +11,7 @@ type Point struct {
 	Y float64 `json:"y"`
 }
 type InterpolationInput struct {
+	Mode        string    `json:"mode"`
 	Nodes       []Point   `json:"nodes"`
 	Grid        []float64 `json:"grid"`
 	Degree      int       `json:"degree"`
@@ -20,19 +21,20 @@ type InterpolationInput struct {
 }
 type InterpolationRow struct {
 	X           float64  `json:"x"`
-	Value       float64  `json:"value"`
-	First       float64  `json:"first"`
-	Second      float64  `json:"second"`
-	Exact       *float64 `json:"exact"`
-	ExactFirst  *float64 `json:"exactFirst"`
-	ExactSecond *float64 `json:"exactSecond"`
-	Error       *float64 `json:"error"`
-	ErrorFirst  *float64 `json:"errorFirst"`
-	ErrorSecond *float64 `json:"errorSecond"`
+	Value       *float64 `json:"value,omitempty"`
+	First       *float64 `json:"first,omitempty"`
+	Second      *float64 `json:"second,omitempty"`
+	Exact       *float64 `json:"exact,omitempty"`
+	ExactFirst  *float64 `json:"exactFirst,omitempty"`
+	ExactSecond *float64 `json:"exactSecond,omitempty"`
+	Error       *float64 `json:"error,omitempty"`
+	ErrorFirst  *float64 `json:"errorFirst,omitempty"`
+	ErrorSecond *float64 `json:"errorSecond,omitempty"`
 	Start       int      `json:"start"`
 	End         int      `json:"end"`
 }
 type InterpolationResult struct {
+	Mode       string             `json:"mode"`
 	Rows       []InterpolationRow `json:"rows"`
 	Curve      []InterpolationRow `json:"curve"`
 	Nodes      []Point            `json:"nodes"`
@@ -60,62 +62,71 @@ func DefaultInterpolation() InterpolationInput {
 	return in
 }
 
-// Newton evaluates a polynomial and its analytic first and second derivatives.
-// Affine scaling keeps divided differences away from very small powers of h.
-func Newton(nodes []Point, x float64) (value, first, second float64) {
-	n := len(nodes)
-	origin := nodes[0].X
-	scale := nodes[n-1].X - origin
-	if n == 1 {
-		return nodes[0].Y, 0, 0
-	}
-	z := make([]float64, n)
-	c := make([]float64, n)
+// newtonCoefficients computes divided differences in the original coordinates.
+// No degree-specific cases or coordinate scale are required.
+func newtonCoefficients(nodes []Point) []float64 {
+	c := make([]float64, len(nodes))
 	for i, p := range nodes {
-		z[i] = (p.X - origin) / scale
 		c[i] = p.Y
 	}
-	for k := 1; k < n; k++ {
-		for i := n - 1; i >= k; i-- {
-			c[i] = (c[i] - c[i-1]) / (z[i] - z[i-k])
+	for k := 1; k < len(nodes); k++ {
+		for i := len(nodes) - 1; i >= k; i-- {
+			c[i] = (c[i] - c[i-1]) / (nodes[i].X - nodes[i-k].X)
 		}
 	}
-	t := (x - origin) / scale
-	value = c[n-1]
-	for i := n - 2; i >= 0; i-- {
-		second = second*(t-z[i]) + 2*first
-		first = first*(t-z[i]) + value
-		value = value*(t-z[i]) + c[i]
-	}
-	return value, first / scale, second / (scale * scale)
+	return c
 }
 
-// Select degree+1 consecutive nodes forming a contiguous window whose
-// midpoint is closest to x. On an exact tie (or a difference within the
-// floating-point tolerance of the comparison) the window with the larger
-// start index wins, which keeps the windows regular and symmetric when
-// the new grid lands on original nodes or midpoints.
-func window(nodes []Point, x float64, degree int) int {
-	tolerance := 1e-12 * (1 + math.Abs(x))
-	best, bestDistance := 0, math.Inf(1)
-	for s := 0; s+degree < len(nodes); s++ {
-		mid := (nodes[s].X + nodes[s+degree].X) / 2
-		d := math.Abs(x - mid)
-		switch {
-		case d < bestDistance-tolerance:
-			best, bestDistance = s, d
-		case d <= bestDistance+tolerance && s > best:
-			best, bestDistance = s, d
+// Newton evaluates only the interpolating polynomial.
+func Newton(nodes []Point, x float64) float64 {
+	c := newtonCoefficients(nodes)
+	value := c[len(c)-1]
+	for i := len(c) - 2; i >= 0; i-- {
+		value = value*(x-nodes[i].X) + c[i]
+	}
+	return value
+}
+
+// NewtonDerivatives evaluates both derivatives. The nested polynomial value
+// is an intermediate required by the derivative recurrence, not a separate result.
+func NewtonDerivatives(nodes []Point, x float64) (first, second float64) {
+	c := newtonCoefficients(nodes)
+	value := c[len(c)-1]
+	for i := len(c) - 2; i >= 0; i-- {
+		second = second*(x-nodes[i].X) + 2*first
+		first = first*(x-nodes[i].X) + value
+		// Only the next derivative step needs this intermediate.
+		if i > 0 {
+			value = value*(x-nodes[i].X) + c[i]
 		}
 	}
-	return best
+	return
+}
+
+// UMP, pp. 57 and 75: start at the nearest node on the left (including
+// equality). Shift left only when too few nodes remain to the right.
+func window(nodes []Point, x float64, degree int) int {
+	s := 0
+	for s+1 < len(nodes) && nodes[s+1].X <= x {
+		s++
+	}
+	if s > len(nodes)-degree-1 {
+		s = len(nodes) - degree - 1
+	}
+	return s
 }
 
 func Interpolate(in InterpolationInput) (InterpolationResult, error) {
 	if in.Expression == "" {
 		in.Expression = DefaultFunction
 	}
-	out := InterpolationResult{Degree: in.Degree, Reference: in.Reference, Expression: in.Expression}
+	if in.Mode == "" {
+		in.Mode = "interpolation"
+	}
+	if in.Mode != "interpolation" && in.Mode != "differentiation" {
+		return InterpolationResult{}, fmt.Errorf("неизвестный режим расчёта")
+	}
+	out := InterpolationResult{Mode: in.Mode, Degree: in.Degree, Reference: in.Reference, Expression: in.Expression}
 	var formula *expression
 	if in.Reference || in.UseFunction {
 		var err error
@@ -136,7 +147,7 @@ func Interpolate(in InterpolationInput) (InterpolationResult, error) {
 	}
 	for i, p := range in.Nodes {
 		if in.UseFunction {
-			p.Y = formula.eval(p.X).v
+			p.Y = formula.scalar(p.X)
 			in.Nodes[i].Y = p.Y
 		}
 		if !finite(p.X) || !finite(p.Y) || math.Abs(p.X) > 1e6 || math.Abs(p.Y) > 1e12 {
@@ -145,8 +156,8 @@ func Interpolate(in InterpolationInput) (InterpolationResult, error) {
 		if i > 0 && p.X-in.Nodes[i-1].X < 1e-9 {
 			return out, fmt.Errorf("исходные x должны строго возрастать; минимальное расстояние 10⁻⁹")
 		}
-		if in.Reference {
-			f := formula.eval(p.X).v
+		if in.Reference && !in.UseFunction {
+			f := formula.scalar(p.X)
 			if !finite(f) || math.Abs(p.Y-f) > 1e-12*math.Max(1, math.Abs(f)) {
 				return out, fmt.Errorf("значения таблицы не совпадают с формулой; включите вычисление y по формуле или отключите сравнение")
 			}
@@ -160,24 +171,38 @@ func Interpolate(in InterpolationInput) (InterpolationResult, error) {
 	}
 	eval := func(x float64) (InterpolationRow, error) {
 		s := window(in.Nodes, x, in.Degree)
-		v, d1, d2 := Newton(in.Nodes[s:s+in.Degree+1], x)
-		row := InterpolationRow{X: x, Value: v, First: d1, Second: d2, Start: s, End: s + in.Degree}
-		if !finite(v) || !finite(d1) || !finite(d2) {
-			return row, fmt.Errorf("переполнение: уменьшите степень или измените узлы")
-		}
-		if in.Reference {
-			analytic := formula.eval(x)
-			f, f1, f2 := analytic.v, analytic.d, analytic.dd
-			if !finite(f) || !finite(f1) || !finite(f2) {
-				return row, fmt.Errorf("функция или её производные не определены при x = %g; измените интервал или отключите аналитическое сравнение", x)
+		row := InterpolationRow{X: x, Start: s, End: s + in.Degree}
+		nodes := in.Nodes[s : s+in.Degree+1]
+		if in.Mode == "interpolation" {
+			value := Newton(nodes, x)
+			row.Value = &value
+			if !finite(value) {
+				return row, fmt.Errorf("переполнение полинома при x = %g", x)
 			}
-			e, e1, e2 := math.Abs(v-f), math.Abs(d1-f1), math.Abs(d2-f2)
-			row.Exact = &f
-			row.ExactFirst = &f1
-			row.ExactSecond = &f2
-			row.Error = &e
-			row.ErrorFirst = &e1
-			row.ErrorSecond = &e2
+			if in.Reference {
+				f := formula.scalar(x)
+				if !finite(f) {
+					return row, fmt.Errorf("функция не определена при x = %g", x)
+				}
+				e := math.Abs(value - f)
+				row.Exact, row.Error = &f, &e
+			}
+		} else {
+			first, second := NewtonDerivatives(nodes, x)
+			row.First, row.Second = &first, &second
+			if !finite(first) || !finite(second) {
+				return row, fmt.Errorf("переполнение производных при x = %g", x)
+			}
+			if in.Reference {
+				analytic := formula.eval(x)
+				f1, f2 := analytic.d, analytic.dd
+				if !finite(f1) || !finite(f2) {
+					return row, fmt.Errorf("производные не определены при x = %g", x)
+				}
+				e1, e2 := math.Abs(first-f1), math.Abs(second-f2)
+				row.ExactFirst, row.ExactSecond = &f1, &f2
+				row.ErrorFirst, row.ErrorSecond = &e1, &e2
+			}
 		}
 		return row, nil
 	}
@@ -187,8 +212,10 @@ func Interpolate(in InterpolationInput) (InterpolationResult, error) {
 			return out, e
 		}
 		out.Rows = append(out.Rows, r)
-		if in.Reference {
+		if in.Reference && in.Mode == "interpolation" {
 			out.MaxError[0] = math.Max(out.MaxError[0], *r.Error)
+		}
+		if in.Reference && in.Mode == "differentiation" {
 			out.MaxError[1] = math.Max(out.MaxError[1], *r.ErrorFirst)
 			out.MaxError[2] = math.Max(out.MaxError[2], *r.ErrorSecond)
 		}

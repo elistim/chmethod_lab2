@@ -31,3 +31,28 @@ func TestHTTP(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestedValuesOnly(t *testing.T) {
+	for _, mode := range []string{"interpolation", "differentiation"} {
+		in := numerics.DefaultInterpolation()
+		in.Mode, in.Degree = mode, 1
+		body, _ := json.Marshal(in)
+		rec := httptest.NewRecorder()
+		Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/interpolate", bytes.NewReader(body)))
+		var res struct{ Rows, Curve []map[string]float64 }
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || len(res.Rows) != 21 || len(res.Curve) != 401 {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		for _, r := range append(res.Rows, res.Curve...) {
+			for _, key := range []string{"value", "exact", "error", "first", "second", "exactFirst", "exactSecond", "errorFirst", "errorSecond"} {
+				want := (mode == "interpolation") == (key == "value" || key == "exact" || key == "error")
+				if _, ok := r[key]; ok != want {
+					t.Fatalf("%s: %s present=%v", mode, key, ok)
+				}
+			}
+			if mode == "differentiation" && r["second"] != 0 {
+				t.Fatal("linear polynomial has nonzero second derivative")
+			}
+		}
+	}
+}
